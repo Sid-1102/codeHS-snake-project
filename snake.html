@@ -1,0 +1,352 @@
+
+<!DOCTYPE html> 
+
+<html lang="en">
+<head>
+    <meta charset = "UTF-8">
+    <title>SnakeGame</title>
+
+    <style>
+        body {
+            background-color: #11141a; /*Dark aracde background */
+            color: #ffffff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        h1 {
+            color:#4ad626; /* Retro glowing green */
+            text-shadow: 0 0 10px rgba(74, 246, 38, 0.5);
+            margin-bottom: 5px;
+        }
+        P {
+            color: #888;
+            margin-bottom: 20px;
+        }
+         /* Style the actual snake canvas board game window */
+         canvas {
+            background-color: #050505;
+            border: 6px double;
+            box-shadow: 0 0 30px rgba(74, 246, 38, 0.2);
+
+         }
+    </style>
+</head>
+<body>
+<h1>SNAKE GAME</h1>
+    <p>Click the game screen below, then use Arrow Keys to steer!</p>
+
+    <!-- 2. THE VISUAL BOARD: The 400x400 screen where your code draws shapes -->
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+
+    <!-- 3. THE CODE LOGIC LAYER: Houses your entire engine and game scripts -->
+    <script>
+        // Setup the canvas drawing hooks globally
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // Helper sizing translation functions mapping to old CodeHS framework structure
+        function getWidth() { return canvas.width; }
+        function getHeight() { return canvas.height; }
+
+        // --- Game Object Infrastructure Classes ---
+        class Rectangle {
+            constructor(w, h) {
+                this.w = w; this.h = h; this.x = 0; this.y = 0;
+                this.color = "purple"; this.type = "Rectangle";
+            }
+            setColor(c) { this.color = c; }
+            setPosition(x, y) { this.x = x; this.y = y; }
+            getX() { return this.x; }
+            getY() { return this.y; }
+            getType() { return this.type; }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+            }
+        }
+
+        class Circle {
+            constructor(r) {
+                this.r = r; this.x = 0; this.y = 0;
+                this.color = "red"; this.type = "Circle";
+            }
+            setColor(c) { this.color = c; }
+            setPosition(x, y) { this.x = x; this.y = y; }
+            getX() { return this.x; }
+            getY() { return this.y; }
+            getType() { return this.type; }
+            move(dx, dy) { this.x += dx; this.y += dy; }
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.closePath();
+            }
+        }
+
+        class Text {
+            constructor(str, font) {
+                this.str = str; this.font = font; this.x = 0; this.y = 0;
+            }
+            setText(str) { this.str = str; }
+            setPosition(x, y) { this.x = x; this.y = y; }
+            getHeight() { return 20; }
+            getWidth() { return ctx.measureText(this.str).width; }
+            draw() {
+                ctx.fillStyle = "#ffffff";
+                ctx.font = this.font;
+                ctx.fillText(this.str, this.x, this.y);
+            }
+        }
+
+        // Global active collection tracking arrays
+        let elementsList = [];
+        function add(obj) { elementsList.push(obj); }
+        function remove(obj) { elementsList = elementsList.filter(item => item !== obj); }
+        function removeAll() { elementsList = []; }
+
+        // Precise object element tracking checks (Pixel collision scanner)
+        function getElementAt(x, y) {
+            for (let i = elementsList.length - 1; i >= 0; i--) {
+                let el = elementsList[i];
+                if (el.type === "Rectangle") {
+                    if (x >= el.x && x <= el.x + el.w && y >= el.y && y <= el.y + el.h) return el;
+                } else if (el.type === "Circle") {
+                    let dist = Math.sqrt((x - el.x)**2 + (y - el.y)**2);
+                    if (dist <= el.r) return el;
+                }
+            }
+            return null;
+        }
+
+        // Built-in systems simulator utilities mappings
+        const Randomizer = {
+            nextInt: (min, max) => Math.floor(Math.random() * (max - min)) + min,
+            nextColor: () => `#${Math.floor(Math.random()*16777215).toString(16)}`
+        };
+
+        let timersList = [];
+        function setTimer(fn, delay) { timersList.push(setInterval(fn, delay)); }
+        function stopTimer() {
+            timersList.forEach(id => clearInterval(id));
+            timersList = [];
+        }
+        function clearTimers() {
+            stopTimer();
+        }
+
+        // Keyboard structural constants definitions mapping
+        const Keyboard = { LEFT: "ArrowLeft", RIGHT: "ArrowRight", UP: "ArrowUp", DOWN: "ArrowDown" };
+        let keyListenerAdded = false;
+        function keyDownMethod(callback) {
+            if (keyListenerAdded) return;
+            keyListenerAdded = true;
+            window.addEventListener("keydown", (e) => {
+                if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) e.preventDefault();
+                callback({ keyCode: e.key });
+            });
+        }
+
+        // =========================================================================
+        // CODEHS SNAKE SOURCE LOGIC
+        // =========================================================================
+        const POINTS_TEXT_X = 5; 
+        const POINTS_TEXT_Y_BUFFER = 5; 
+        const POINTS_FONT = "17pt Arial"; 
+        const FOOD_DELAY = 6000; 
+        const FOOD_RADIUS = 7; 
+        const FOOD_COLOR = "green"; 
+        const SNAKE_DIM = 10; 
+        const SNAKE_COLOR = "purple"; 
+        const DELAY = 100; 
+        const BUFFER = 5; 
+        const APPLE_RADIUS = 10; 
+        const APPLE_COLOR = "red"; 
+
+        let snake; 
+        let dx = SNAKE_DIM; 
+        let dy = 0; 
+        let snakeAdd; 
+        let snakeAddX; 
+        let snakeAddY; 
+        let score = 0; 
+        let scoreText; 
+        let gameOver = false; 
+        let apple = null; 
+        let appleDx = 3; 
+        let appleDy = 3; 
+
+        function main(){ 
+            snake = new Rectangle(SNAKE_DIM,SNAKE_DIM); 
+            snake.setColor(SNAKE_COLOR); 
+            snake.setPosition(getWidth() /2 - SNAKE_DIM/2, getHeight() /2 - SNAKE_DIM/2); 
+            add(snake); 
+            
+            scoreText = new Text("Score: 0", POINTS_FONT); 
+            scoreText.setPosition(POINTS_TEXT_X, scoreText.getHeight() + POINTS_TEXT_Y_BUFFER + 10); 
+            add(scoreText); 
+            
+            keyDownMethod(changingDirections); 
+            setTimer(increaseLength, DELAY); 
+            setTimer(foodSpawn, FOOD_DELAY); 
+            spawnMovingApples(); 
+            setTimer(moveApple, 20); 
+        } 
+
+        function changingDirections(e) { 
+            if (e.keyCode === "r" || e.keyCode === "R") { resetGame(); return; }
+            if (e.keyCode == Keyboard.LEFT && dx === 0) { dx = -SNAKE_DIM; dy = 0; } 
+            else if (e.keyCode == Keyboard.RIGHT && dx === 0) { dx = SNAKE_DIM; dy = 0; } 
+            else if (e.keyCode == Keyboard.UP && dy === 0) { dx = 0; dy = -SNAKE_DIM; } 
+            else if (e.keyCode == Keyboard.DOWN && dy === 0) { dx = 0; dy = SNAKE_DIM; } 
+        } 
+
+        function increaseLength() { 
+            if (gameOver) return; 
+            
+            snakeAddX = snake.getX() + dx; 
+            snakeAddY = snake.getY() + dy; 
+            
+            if (snakeAddX >= getWidth()) { snakeAddX = 0; } 
+            if (snakeAddX < 0) { snakeAddX = getWidth() - SNAKE_DIM; } 
+            if (snakeAddY >= getHeight()) { snakeAddY = 0; } 
+            if (snakeAddY < 0) { snakeAddY = getHeight() - SNAKE_DIM; } 
+            
+            let centerX = snakeAddX + BUFFER; 
+            let centerY = snakeAddY + BUFFER; 
+            let collision = getElementAt(centerX, centerY); 
+            
+            if (collision != null) { 
+                let foodCollision = collision.getType(); 
+                if (collision == apple) { 
+                    remove(apple); 
+                    apple = null; 
+                    score += 200; 
+                    updateScore(); 
+                } else if (foodCollision == "Circle") { 
+                    remove(collision); 
+                    score += 100; 
+                    updateScore(); 
+                } else if (foodCollision == "Rectangle") { 
+                    deathScreen(); 
+                    return; 
+                } 
+            } 
+            
+            snakeAdd = new Rectangle(SNAKE_DIM,SNAKE_DIM); 
+            snakeAdd.setColor(Randomizer.nextColor()); 
+            snakeAdd.setPosition(snakeAddX, snakeAddY); 
+            add(snakeAdd); 
+            snake = snakeAdd; 
+            score++; 
+            updateScore(); 
+        } 
+
+        function foodSpawn() { 
+            let x = Randomizer.nextInt(FOOD_RADIUS, getWidth() - FOOD_RADIUS); 
+            let y = Randomizer.nextInt(FOOD_RADIUS, getHeight() - FOOD_RADIUS); 
+            while (getElementAt(x,y) != null) { 
+                x = Randomizer.nextInt(FOOD_RADIUS, getWidth() - FOOD_RADIUS); 
+                y = Randomizer.nextInt(FOOD_RADIUS, getHeight() - FOOD_RADIUS); 
+            } 
+            let food = new Circle(FOOD_RADIUS); 
+            food.setPosition(x,y); 
+            food.setColor(FOOD_COLOR); 
+            add(food); 
+        } 
+
+        function spawnMovingApples() { 
+            if (apple != null) { remove(apple); } 
+            apple = new Circle(APPLE_RADIUS); 
+            apple.setColor(APPLE_COLOR); 
+            let x = Randomizer.nextInt(APPLE_RADIUS, getWidth() - APPLE_RADIUS); 
+            let y = Randomizer.nextInt(APPLE_RADIUS, getHeight() - APPLE_RADIUS); 
+            apple.setPosition(x, y); 
+            add(apple);
+        }
+
+        function moveApple() {
+            if (apple == null) {
+        return;
+    }
+    
+    let nextX = apple.getX() + appleDx;
+    let nextY = apple.getY() + appleDy;
+
+
+    if (apple.getX() + APPLE_RADIUS >= getWidth() ||
+        apple.getX() - APPLE_RADIUS <= 0) {
+        appleDx = -appleDx;
+    }
+
+    if (apple.getY() + APPLE_RADIUS >= getHeight() ||
+        apple.getY() - APPLE_RADIUS <= 0) {
+        appleDy = -appleDy;
+    }
+    
+    let collision = getElementAt(nextX, nextY) 
+    ||  getElementAt(nextX + APPLE_RADIUS, nextY) 
+    || getElementAt(nextX - APPLE_RADIUS, nextY) 
+    || getElementAt(nextX, nextY + APPLE_RADIUS) 
+    || getElementAt(nextX, nextY - APPLE_RADIUS);
+    
+
+    if (collision != null 
+    && collision != apple 
+    &&  collision.getType() == "Rectangle") {
+
+    appleDx = -appleDx;
+    appleDy = -appleDy;
+    }
+apple.move(appleDx, appleDy);
+}
+
+function updateScore() {
+    scoreText.setText("Score: " + score);
+}
+
+//What occurs when the snake runs into itself
+function deathScreen() {
+gameOver = true;
+    clearTimers();
+
+    removeAll();
+    let death = new Text("You died! Your score was " + score, "18pt Arial");
+    death.setPosition(getWidth()/2 - death.getWidth() / 2, getHeight()/2);
+    add(death);
+}
+
+function resetGame() {
+    clearTimers();
+    removeAll();
+    score = 0;
+    gameOver = false;
+    dx = SNAKE_DIM;
+    dy = 0;
+    apple = null;
+    main();
+}
+
+function drawFrame() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    elementsList.forEach(el => el.draw());
+    requestAnimationFrame(drawFrame);
+}
+
+//kickstarts game execution
+main();
+drawFrame();
+</script>
+</body>
+</html>
+
+
+
+
